@@ -100,7 +100,28 @@ int main() {
     assert(pd.submitDialogue(1, "sem transporte", 14) == SatellaEnqueueStatus::Accepted);
     assert(pd.stepOne() == SatellaTtsStatus::TransportDisabled);
 
+    // Failure paths via mock adapters only, with distinct keys.
+    ctx.failSynth = true;
+    assert(p.submitDialogue(300, "synth", 5) == SatellaEnqueueStatus::Accepted);
+    assert(p.stepOne() == SatellaTtsStatus::SynthFailed);
+    ctx.failSynth = false;
+    ctx.failDecode = true;
+    assert(p.submitDialogue(301, "decode", 6) == SatellaEnqueueStatus::Accepted);
+    assert(p.stepOne() == SatellaTtsStatus::DecodeFailed);
+    ctx.failDecode = false;
+    ctx.failPlay = true;
+    assert(p.submitDialogue(302, "play", 4) == SatellaEnqueueStatus::Accepted);
+    assert(p.stepOne() == SatellaTtsStatus::PlaybackFailed);
+    ctx.failPlay = false;
+    const int calls = ctx.synthCalls;
+    p.cancelAll();
+    assert(p.submitDialogue(303, "cancel", 6) == SatellaEnqueueStatus::Accepted);
+    assert(p.stepOne() == SatellaTtsStatus::Cancelled);
+    assert(ctx.synthCalls == calls);
+    p.clearCancel();
     const auto m = p.metrics();
+    assert(m.synthFailures == 1 && m.decodeFailures == 1 && m.playbackFailures == 1);
+    assert(m.cancelled == 1);
     assert(m.deduplicated == 1u);
     assert(m.blockedByGuard == 1u);
     assert(m.overlapPrevented == 1u);

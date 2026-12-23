@@ -46,3 +46,22 @@ validate_termux_arm64.sh
 AUDIT_V2192.md
 AUDIT_V220.md
 NEXT_STEPS.md
+
+# V221 — offline integration and final verification
+AUDIT_V221.md
+BUILD_V221.md
+FINAL_CHECKLIST.md
+NEXT_STEPS_V221.md
+TEST_RESULTS_V221.md
+build_android_v221.sh
+run_satella_v221_validation.sh
+v221/hooks/aml_glosshook_v221.h
+v221/tts/audit_v20953_local.sh
+v221/tts/satella_v221_pipeline.h
+v221/tts/test_v221_pipeline.cpp
+SATELLA_FINAL_TERMUX_VERIFY.sh
+v221/tools/verify_termux.py
+v221/tools/abi_register_probe.S
+FINAL_TERMUX_VERIFY.md
+v221/tools/abi_lab_v221.cpp
+v221/tools/test_verify.py

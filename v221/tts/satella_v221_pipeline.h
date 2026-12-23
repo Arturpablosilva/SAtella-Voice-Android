@@ -10,7 +10,7 @@
  *   Decoder -> Native Playback (with overlap guard)
  *
  * - Real Gemini transport is DISABLED by default. No API keys accessed.
- * - Mock and real adapters are strictly separated via `isMock`.
+ * - This version implements only tested mock adapter integration; no native transport.
  * - Preserves Request Guard contract (allowRequest must explicitly return true).
  * - Never claims synthetic audio equals real GTA SA audio.
  */
@@ -169,9 +169,13 @@ public:
 
     size_t drainAll() {
         size_t n = 0;
-        while (queue_.snapshotMetrics().pendingApprox > 0u) {
+        // Bounded single-consumer drain; a reserved-but-unpublished slot may block
+        // progress. Never spin indefinitely or recover that slot unsafely.
+        for (size_t i = 0; i < QueueCap; ++i) {
+            const auto before = queue_.snapshotMetrics().consumed;
             (void)stepOne();
-            n++;
+            if (queue_.snapshotMetrics().consumed == before) break;
+            ++n;
         }
         return n;
     }

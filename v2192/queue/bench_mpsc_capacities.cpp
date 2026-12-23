@@ -5,6 +5,7 @@
 #include "mpsc_dialogue_queue.h"
 
 #include <algorithm>
+#include <assert.h>
 #include <atomic>
 #include <inttypes.h>
 #include <stdio.h>
@@ -75,6 +76,8 @@ static void bench_capacity() {
         totalCont += m.droppedContention;
     }
 
+    assert(totalAccepted == totalConsumed);
+    assert(totalAccepted + totalFull + totalCont == kTotal);
     std::sort(latencies.begin(), latencies.end());
     auto pct = [&](double p) -> uint64_t {
         if (latencies.empty()) return 0;

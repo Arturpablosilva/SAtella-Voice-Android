@@ -10,6 +10,8 @@
 #include "utf8_validator_v2192.h"
 
 #include <stdint.h>
+#include <errno.h>
+#include <limits.h>
 #include <stddef.h>
 #include <string.h>
 #include <sys/uio.h>
@@ -34,14 +36,28 @@ static inline uint64_t satellaMonotonicNs() {
            static_cast<uint64_t>(t.tv_nsec);
 }
 
-static inline bool satellaSafeRead(uintptr_t p, void* out, size_t n) {
-    if (!p || !out || n == 0 || p > UINTPTR_MAX - n) {
+// Injectable syscall for deterministic offline failure tests. EINTR retries are bounded.
+template<class ReadCall>
+static inline bool satellaSafeReadWith(uintptr_t p, void* out, size_t n, ReadCall readCall) {
+    if (!p || !out || n == 0 || n > static_cast<size_t>(SSIZE_MAX) || p > UINTPTR_MAX - n) {
         return false;
     }
     iovec local{out, n};
     iovec remote{reinterpret_cast<void*>(p), n};
-    const ssize_t rc = process_vm_readv(getpid(), &local, 1, &remote, 1, 0);
+    const int saved = errno;
+    ssize_t rc = -1;
+    for (unsigned attempt = 0; attempt < 4; ++attempt) {
+        rc = readCall(&local, &remote);
+        if (rc != -1 || errno != EINTR) break;
+    }
+    errno = saved;
     return rc >= 0 && static_cast<size_t>(rc) == n;
+}
+
+static inline bool satellaSafeRead(uintptr_t p, void* out, size_t n) {
+    return satellaSafeReadWith(p, out, n, [](const iovec* local, const iovec* remote) {
+        return process_vm_readv(getpid(), local, 1, remote, 1, 0);
+    });
 }
 
 static inline bool satellaReadText(uintptr_t p, char* text, uint32_t& outLen) {

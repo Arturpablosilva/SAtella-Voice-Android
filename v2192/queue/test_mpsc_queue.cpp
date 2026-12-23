@@ -67,7 +67,7 @@ static void test_utf8_and_bounds() {
     puts("TEST 1 UTF8 & BOUNDS: OK");
 }
 
-static void test_safe_memory_read() {
+static void test_safe_memory_read(bool skipRealRead) {
     SatellaMpscQueue<16> q;
     char out[SATELLA_MAX_DIALOGUE_BYTES]{};
     uint32_t n = 0;
@@ -79,6 +79,27 @@ static void test_safe_memory_read() {
     assert(!satellaSafeRead(UINTPTR_MAX - 2u, out, 4));
     assert(!satellaSafeRead(reinterpret_cast<uintptr_t>(out), nullptr, 4));
     assert(!satellaSafeRead(reinterpret_cast<uintptr_t>(out), out, 0));
+
+    // Deterministic EINTR and short-read failure; never fake a completed read.
+    int attempts = 0;
+    errno = EDOM;
+    assert(satellaSafeReadWith(reinterpret_cast<uintptr_t>(out), out, 4,
+        [&](const iovec*, const iovec*) -> ssize_t {
+            if (++attempts <= 2) { errno = EINTR; return -1; }
+            return 4;
+        }));
+    assert(attempts == 3 && errno == EDOM);
+    attempts = 0;
+    assert(!satellaSafeReadWith(reinterpret_cast<uintptr_t>(out), out, 4,
+        [&](const iovec*, const iovec*) -> ssize_t {
+            ++attempts; errno = EINTR; return -1;
+        }));
+    assert(attempts == 4 && errno == EDOM);
+    assert(!satellaSafeReadWith(reinterpret_cast<uintptr_t>(out), out, 4,
+        [](const iovec*, const iovec*) -> ssize_t { return 2; }));
+    puts("EINTR & PARTIAL READ (injected syscall): OK");
+
+    if (skipRealRead) { puts("REAL SELF MEMORY READ: SKIP (syscall denied by host)"); return; }
 
     /* Short SSO string */
     SatellaStdStringObj sso{};
@@ -338,14 +359,17 @@ static void test_stalled_producer_behavior() {
     puts("TEST 7 STALLED PRODUCER (NO TORN READ, HEAD-OF-LINE DOCUMENTED): OK");
 }
 
-int main() {
+int main(int argc, char** argv) {
+    const bool skipRealRead = argc == 2 && strcmp(argv[1], "--skip-self-read") == 0;
+    if (argc > 1 && !skipRealRead) return 2;
     test_utf8_and_bounds();
-    test_safe_memory_read();
+    test_safe_memory_read(skipRealRead);
     test_fifo_wraparound_and_latency();
     test_dense_40_and_synchronized_collisions();
     test_normal_and_high_volume_mpsc();
     test_explicit_saturation();
     test_stalled_producer_behavior();
-    puts("V219.2 MPSC QUEUE TESTS: 7/7 OK");
+    puts(skipRealRead ? "V219.2 MPSC: 6/7 COMPLETE; SAFE READ GROUP PARTIAL (EINTR INJECTED PASS, REAL READ SKIP)"
+                      : "V219.2 MPSC QUEUE TESTS: 7/7 OK");
     return 0;
 }

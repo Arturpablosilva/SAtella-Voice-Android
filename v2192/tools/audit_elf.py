@@ -35,9 +35,11 @@ def audit(path: str) -> int:
     if not is_aarch64:
         fails.append("Not AArch64 (x86_64 stub is NOT a valid Android plugin)")
     if not is_dyn:
-        warns.append("Not ET_DYN (expected shared object .so)")
+        fails.append("Not ET_DYN (expected shared object .so)")
 
-    dyn = run(["readelf", "-d", path]).stdout
+    dynamic = run(["readelf", "-d", path])
+    if dynamic.returncode: fails.append("readelf -d failed")
+    dyn = dynamic.stdout
     needed = re.findall(r"\(NEEDED\).*?\[([^\]]+)\]", dyn)
     runpaths = re.findall(r"\((RUNPATH|RPATH)\).*?\[([^\]]+)\]", dyn)
     print(f"  DT_NEEDED: {needed}")
@@ -54,13 +56,18 @@ def audit(path: str) -> int:
         if "termux" in val.lower() or "/data/data/" in val.lower():
             fails.append(f"Private Termux {kind}: {val}")
         else:
-            warns.append(f"{kind} present: {val}")
+            fails.append(f"Unexpected {kind}: {val}")
 
-    rels = run(["readelf", "-r", path]).stdout
+    reloc = run(["readelf", "-rW", path])
+    if reloc.returncode: fails.append("readelf -rW failed")
+    rels = reloc.stdout
     rel_count = len(re.findall(r"R_AARCH64_|R_X86_64_", rels))
     print(f"  Relocations: {rel_count}")
 
-    syms = run(["readelf", "--dyn-syms", "-W", path]).stdout
+    dynsyms = run(["readelf", "--dyn-syms", "-W", path])
+    allsyms = run(["readelf", "-sW", path])
+    if dynsyms.returncode or allsyms.returncode: fails.append("symbol inspection failed")
+    syms = dynsyms.stdout
     exports = set()
     undefs = []
     for line in syms.splitlines():
@@ -70,7 +77,7 @@ def audit(path: str) -> int:
         ndx, name = parts[6], parts[7]
         if ndx == "UND":
             undefs.append(name)
-        else:
+        elif parts[4] in ("GLOBAL", "WEAK") and parts[5] in ("DEFAULT", "PROTECTED"):
             exports.add(name.split("@")[0])
 
     print(f"  Dynamic UND symbols: {len(undefs)}")
@@ -80,7 +87,7 @@ def audit(path: str) -> int:
     else:
         print(f"  AML exports: OK ({sorted(REQUIRED_AML_EXPORTS)})")
 
-    if any("GlossHookDelete" in s for s in undefs) or any("GlossHookDelete" in s for s in exports):
+    if re.search(r"\bGlossHookDelete(?:All)?\b", allsyms.stdout + rels):
         fails.append("Forbidden symbol reference: GlossHookDelete")
 
     for w in warns:
