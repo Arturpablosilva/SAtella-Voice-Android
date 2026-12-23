@@ -1,0 +1,13 @@
+*
+!.gitignore
+!README.md
+!AGENTS.md
+!abi.S
+!abi.cpp
+!capture_queue.h
+!npc_capture.cpp
+!voice_arm64.S
+!test_capture.cpp
+!utf8_validator.h
+!monitor_metrics.h
+!test_monitor.cpp
