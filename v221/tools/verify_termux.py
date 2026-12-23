@@ -46,12 +46,25 @@ SKIP = 77
 def read_regular(path, limit=128 * 1024 * 1024):
     """Reject symlinks in ALL path components, then use O_NOFOLLOW and fstat."""
     path = Path(path).absolute()
-    # Traverse from / with directory descriptors to avoid symlink races.
-    fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    # Android may allow search/traversal without directory enumeration.
+    # O_PATH does not require read permission on the directory itself.
+    # Never use a resolved leaf or fall back to following symbolic links.
+    if not path.name or ".." in path.parts or limit < 0:
+        raise ValueError("invalid regular file path or limit")
+    directory_flags = (getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY |
+                       os.O_NOFOLLOW | os.O_CLOEXEC)
+    fd = os.open("/", directory_flags)
     try:
+        if not stat.S_ISDIR(os.fstat(fd).st_mode):
+            raise ValueError("root is not a directory")
         for part in path.parts[1:-1]:
-            nxt = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW |
-                          os.O_CLOEXEC, dir_fd=fd)
+            nxt = os.open(part, directory_flags, dir_fd=fd)
+            try:
+                if not stat.S_ISDIR(os.fstat(nxt).st_mode):
+                    raise ValueError("intermediate path is not a directory")
+            except BaseException:
+                os.close(nxt)
+                raise
             os.close(fd)
             fd = nxt
         item = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC |
@@ -454,11 +467,11 @@ int main() {
         self.add("AML_FILES", "FAIL" if bad else "SKIP" if missing else "PASS", "local hashes only")
         self.add("AML_1_4_ABI", "SKIP", "installed vtable/contract not established")
     
-    def finish(self, meta):
-        totals = {x: sum(r["status"] == x for r in self.rows) for x in ("PASS", "FAIL", "SKIP")}
-        report = dict(meta, results=self.rows, totals=totals, install_allowed=False,
-                      real_gemini_requests=0, production_ready=False)
-        exclusive_file(self.work / "FINAL_TERMUX_REPORT.json", json.dumps(report, indent=2) + "\n")
+    def totals(self):
+        return {x: sum(r["status"] == x for r in self.rows) for x in ("PASS", "FAIL", "SKIP")}
+
+    def summary(self, meta):
+        totals = self.totals()
         stages = [
             ("Ambiente", ("ENVIRONMENT",)), ("Integridade", ("GIT_INTEGRITY", "INSTALL_LOCKS", "GIT_AFTER")),
             ("ABI ARM64", ("ARM64_FIXED", "ARM64_SHADOW", "FIXED_STACK_ARGS_ACTIVE", "SHADOW_PRODUCTION")),
@@ -467,7 +480,7 @@ int main() {
             ("V20953", ("V20953_AUDIT",)), ("Pipeline offline", ("V220_TTS_MOCK", "V221_PIPELINE_MOCK")),
             ("Build Android", ("ANDROID_ARM64_OBJECTS", "ANDROID_PLUGIN")),
             ("Instalacao", ("INSTALL_READY",)), ("Dublagem final", ("TTS_REAL_WORKER", "REAL_GAME_TEST"))]
-        lines = ["===== SATELLA V221 FINAL TERMUX VERIFICATION =====",
+        lines = ["===== SATELLA V221.1 FINAL TERMUX VERIFICATION =====",
                  "COMMIT: " + meta.get("commit", "unverified"), "ARCH: " + platform.machine()]
         for label, names in stages:
             passed = sum(any(r["name"] == n and r["status"] == "PASS" for r in self.rows) for n in names)
@@ -480,19 +493,64 @@ int main() {
                   "INSTALACAO: BLOQUEADA", "REQUISICOES GEMINI: 0",
                   "RELATORIOS LOCAIS: " + str(self.work),
                   "NOTA: SKIP nao equivale a PASS. Apenas resumo sanitizado."]
-        summary = "\n".join(lines) + "\n"
-        exclusive_file(self.work / "FINAL_TERMUX_REPORT.txt", summary)
-        files = sorted(p for p in self.work.iterdir() if p.is_file() and not p.is_symlink())
-        exclusive_file(self.work / "FINAL_TERMUX_SHA256SUMS.txt", "".join(
-            digest(read_regular(p)) + "  " + p.name + "\n" for p in files))
-        print(summary, end="")
+        if any(r["name"].startswith("REPORT_") and r["status"] == "FAIL" for r in self.rows):
+            lines.append("ATENCAO: relatorios incompletos; consulte este resumo final.")
+        return "\n".join(lines) + "\n"
+
+    def finish(self, meta):
+        # Every output is exclusive. A failed artifact must not hide diagnostic
+        # status or prevent the clipboard attempt. Never print raw exceptions.
+        def attempt(name, action):
+            try:
+                action()
+                return True
+            except (OSError, ValueError) as exc:
+                self.add(name, "FAIL", type(exc).__name__ + "; artifact unavailable")
+                return False
+
+        report = dict(meta, verifier_version="221.1", results=self.rows,
+                      totals=self.totals(), install_allowed=False,
+                      real_gemini_requests=0, production_ready=False)
+        json_ok = attempt("REPORT_JSON", lambda: exclusive_file(
+            self.work / "FINAL_TERMUX_REPORT.json", json.dumps(report, indent=2) + "\n"))
+        txt_ok = attempt("REPORT_TXT", lambda: exclusive_file(
+            self.work / "FINAL_TERMUX_REPORT.txt", self.summary(meta)))
+
+        def write_manifest():
+            files = sorted(self.work.iterdir())
+            # This directory is freshly created with private permissions.
+            # Reject unexpected symlinks or nonregular entries rather than
+            # treating a partial inventory as a valid complete manifest.
+            hashes = []
+            for p in files:
+                if not stat.S_ISREG(p.lstat().st_mode):
+                    raise ValueError("nonregular report artifact")
+                hashes.append(digest(read_regular(p)) + "  " + p.name + "\n")
+            exclusive_file(self.work / "FINAL_TERMUX_SHA256SUMS.txt", "".join(hashes))
+
+        if json_ok and txt_ok:
+            manifest_ok = attempt("REPORT_HASHES", write_manifest)
+        else:
+            manifest_ok = False
+            self.add("REPORT_HASHES", "FAIL", "not produced; report write failed")
+        if not (json_ok and txt_ok and manifest_ok):
+            # Earlier reports are immutable snapshots. Save an authoritative
+            # final status separately, if possible; always print it below.
+            attempt("REPORT_FINAL_STATUS", lambda: exclusive_file(
+                self.work / "FINAL_TERMUX_STATUS.txt", self.summary(meta)))
+
+        summary = self.summary(meta)
+        print(summary, end="", flush=True)
         clip = shutil.which("termux-clipboard-set")
         if clip and platform.machine() == "aarch64":
             try:
-                subprocess.run([clip], input=summary.encode(), timeout=8,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                copied = subprocess.run([clip], input=summary.encode(), timeout=8,
+                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                if copied.returncode:
+                    print("Clipboard unavailable; copy summary manually.")
             except (OSError, subprocess.TimeoutExpired):
                 print("Clipboard unavailable; copy summary manually.")
+        totals = self.totals()
         return 1 if totals["FAIL"] else SKIP if totals["SKIP"] else 0
 
 
@@ -589,8 +647,11 @@ def main():
     except (OSError, ValueError, subprocess.SubprocessError, InterruptedError) as exc:
         # No exception payloads in clipboard. Detailed controlled error type only.
         # Private log only, no raw data or stderr copied.
-        exclusive_file(work / "abort.log", type(exc).__name__ + ": " + str(exc)[:1000] + "\n")
         runner.add("ABORT", "FAIL", type(exc).__name__ + "; execution halted")
+        try:
+            exclusive_file(work / "abort.log", type(exc).__name__ + ": " + str(exc)[:1000] + "\n")
+        except (OSError, ValueError) as log_exc:
+            runner.add("REPORT_ABORT_LOG", "FAIL", type(log_exc).__name__ + "; private log unavailable")
     finally:
         if before is not None:
             try:

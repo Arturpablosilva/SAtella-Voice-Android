@@ -1,10 +1,109 @@
 #!/usr/bin/env python3
 """Synthetic fixture tests; no external modules or device content."""
+import contextlib
+import errno
+import io
+import json
 import os
 from pathlib import Path
 import struct
 import tempfile
+from types import SimpleNamespace
+from unittest import mock
 import verify_termux as v
+
+def reject_read(path, **kwargs):
+    try:
+        v.read_regular(path, **kwargs)
+    except (OSError, ValueError):
+        return
+    raise AssertionError("unsafe read accepted")
+
+
+def traversal_fixtures(root):
+    directory = root / "directory"
+    directory.mkdir()
+    leaf = directory / "file"
+    v.exclusive_file(leaf, "safe")
+    alias = root / "directory_alias"
+    alias.symlink_to(directory, target_is_directory=True)
+    reject_read(alias / "file")
+    reject_read(alias)
+    reject_read(directory)
+    reject_read(leaf, limit=3)
+    reject_read(directory / ".." / "directory" / "file")
+    reject_read(root / "missing")
+    fifo = root / "fifo"
+    os.mkfifo(fifo)
+    reject_read(fifo)
+
+    if hasattr(os, "O_PATH"):
+        real_open = os.open
+        calls = []
+        def search_only(path, flags, *args, **kwargs):
+            calls.append((path, flags))
+            if flags & os.O_DIRECTORY and not flags & os.O_PATH:
+                raise PermissionError(errno.EACCES, "synthetic Android denial")
+            return real_open(path, flags, *args, **kwargs)
+        with mock.patch.object(v.os, "open", side_effect=search_only):
+            assert v.read_regular(leaf) == b"safe"
+            reject_read(alias / "file")
+        assert calls[0][0] == "/" and calls[0][1] & os.O_PATH
+        for _, flags in calls:
+            assert flags & os.O_NOFOLLOW and flags & os.O_CLOEXEC
+            if flags & os.O_DIRECTORY:
+                assert flags & os.O_PATH
+        print("O_PATH ANDROID SEARCH-ONLY SIMULATION: PASS")
+    else:
+        print("O_PATH SIMULATION: SKIP (platform lacks O_PATH)")
+
+
+def report_fixtures(root):
+    meta = {"commit": "synthetic"}
+    sentinel = "PRIVATE_FIXTURE_LOG_NOT_FOR_CLIPBOARD"
+    for scenario in ("normal", "read_denied", "collision"):
+        work = root / scenario
+        work.mkdir()
+        v.exclusive_file(work / "fixture.log", sentinel)
+        runner = v.Runner(work)
+        runner.rows.append({"name": "FIXTURE", "status": "SKIP", "detail": sentinel})
+        if scenario == "collision":
+            v.exclusive_file(work / "FINAL_TERMUX_REPORT.json", "untouched")
+        output = io.StringIO()
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(contextlib.redirect_stdout(output))
+            stack.enter_context(mock.patch.object(v.platform, "machine", return_value="aarch64"))
+            stack.enter_context(mock.patch.object(v.shutil, "which", return_value="/fake/clipboard"))
+            clipboard = stack.enter_context(mock.patch.object(
+                v.subprocess, "run", return_value=SimpleNamespace(returncode=0)))
+            if scenario == "read_denied":
+                stack.enter_context(mock.patch.object(v, "read_regular", side_effect=
+                    PermissionError(errno.EACCES, sentinel)))
+            rc = runner.finish(meta)
+        clipboard.assert_called_once()
+        copied = clipboard.call_args.kwargs["input"].decode()
+        assert sentinel not in copied and sentinel not in output.getvalue()
+        assert copied.endswith("\n") and "V221.1" in copied
+        txt = work / "FINAL_TERMUX_REPORT.txt"
+        hashes = work / "FINAL_TERMUX_SHA256SUMS.txt"
+        assert txt.is_file()
+        if scenario == "normal":
+            assert rc == 77 and "FAIL=0" in copied
+            assert json.loads((work / "FINAL_TERMUX_REPORT.json").read_text())["totals"]["FAIL"] == 0
+            names = set()
+            for line in hashes.read_text().splitlines():
+                sha, name = line.split("  ", 1)
+                assert sha == v.digest((work / name).read_bytes())
+                names.add(name)
+            assert names == {"fixture.log", "FINAL_TERMUX_REPORT.json", txt.name}
+        else:
+            assert rc == 1 and "FAIL=0" not in copied
+            assert not hashes.exists()
+            assert (work / "FINAL_TERMUX_STATUS.txt").read_text() == copied
+            if scenario == "collision":
+                assert (work / "FINAL_TERMUX_REPORT.json").read_text() == "untouched"
+    print("REPORT FINALIZATION / SANITIZED CLIPBOARD: PASS (3 scenarios)")
+
 
 def main():
     with tempfile.TemporaryDirectory(prefix="satella_verify_fixture_") as tmp:
@@ -24,6 +123,8 @@ def main():
             raise AssertionError("symlink accepted")
         except OSError:
             pass
+        traversal_fixtures(root)
+        report_fixtures(root)
         out = root / "manifest.json"
         assert v.audit_historical(root, out) == 77
         try:
