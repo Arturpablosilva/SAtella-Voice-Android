@@ -14,3 +14,17 @@ v2192/abi/voice_arm64_fixed.S
 v2192/abi/voice_arm64_shadow.S
 v2192/abi/shadow_return_stack.cpp
 v2192/abi/test_srs_logic.cpp
+
+# Stage 3 — Bounded MPSC Dialogue Queue, UTF-8, and Concurrency Tests
+v2192/queue/utf8_validator_v2192.h
+v2192/queue/safe_memory_read.h
+v2192/queue/mpsc_dialogue_queue.h
+v2192/queue/test_mpsc_queue.cpp
+v2192/queue/test_compare_v218_vs_v2192.cpp
+v2192/docs/MPSC_QUEUE_AUDIT.md
+
+# Stage 4 — GlossHook/AML Audit, Lifecycle Controller, and Bounded Logger
+v2192/hooks/bounded_logger.h
+v2192/hooks/hook_lifecycle.h
+v2192/hooks/test_hook_lifecycle.cpp
+v2192/docs/GLOSSHOOK_AML_AUDIT.md
