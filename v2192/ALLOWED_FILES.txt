@@ -1,0 +1,16 @@
+# SAtella Voice V219.2 — Explicit Allowlist of Authorized New Files
+# Root .gitignore is preserved untouched from V218 (32b03eb).
+# Only paths listed here may be staged with `git add -f` on branch experimental/v2192.
+# Binaries, object files, dumps, caches, keys, tokens, and temporary files are forbidden.
+
+# Stage 1 — Preservation and Git
+v2192/ALLOWED_FILES.txt
+v2192/V218_SHA256SUMS.txt
+
+# Stage 2 — ARM64 ABI Audit and Experimental Wrappers
+v2192/docs/ABI_AUDIT_V218.md
+v2192/abi/abi_contracts.h
+v2192/abi/voice_arm64_fixed.S
+v2192/abi/voice_arm64_shadow.S
+v2192/abi/shadow_return_stack.cpp
+v2192/abi/test_srs_logic.cpp
