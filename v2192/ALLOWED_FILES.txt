@@ -1,4 +1,4 @@
-# SAtella Voice V219.2 — Explicit Allowlist of Authorized New Files
+# SAtella Voice V219.2 & V220 — Explicit Allowlist of Authorized New Files
 # Root .gitignore is preserved untouched from V218 (32b03eb).
 # Only paths listed here may be staged with `git add -f` on branch experimental/v2192.
 # Binaries, object files, dumps, caches, keys, tokens, and temporary files are forbidden.
@@ -21,6 +21,7 @@ v2192/queue/safe_memory_read.h
 v2192/queue/mpsc_dialogue_queue.h
 v2192/queue/test_mpsc_queue.cpp
 v2192/queue/test_compare_v218_vs_v2192.cpp
+v2192/queue/bench_mpsc_capacities.cpp
 v2192/docs/MPSC_QUEUE_AUDIT.md
 
 # Stage 4 — GlossHook/AML Audit, Lifecycle Controller, and Bounded Logger
@@ -28,3 +29,20 @@ v2192/hooks/bounded_logger.h
 v2192/hooks/hook_lifecycle.h
 v2192/hooks/test_hook_lifecycle.cpp
 v2192/docs/GLOSSHOOK_AML_AUDIT.md
+
+# Stage 5 — Standalone ARM64 ABI Lab (Termux-compilable)
+v2192/lab/abi_lab_arm64.cpp
+
+# Stage 7 — Android ARM64 Build Detector & ELF Auditor
+v2192/tools/audit_elf.py
+v2192/tools/build_android_arm64.sh
+
+# Stage 8 — V220 Offline TTS Pipeline Interfaces & Mocks
+v220/tts_pipeline_interfaces.h
+v220/test_tts_pipeline.cpp
+
+# Stage 9 & 10 — Single-Entry Termux Validator & Final Reports
+validate_termux_arm64.sh
+AUDIT_V2192.md
+AUDIT_V220.md
+NEXT_STEPS.md
